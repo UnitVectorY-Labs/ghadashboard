@@ -1179,6 +1179,7 @@ polyline.metric-p95 {
     --lane-bar-h: 2.75rem;
     --lane-bar-step: calc(var(--lane-bar-h) - 1px);
     display: block;
+    overflow-anchor: none;
   }
 
   .lane {
