@@ -8,6 +8,9 @@ let source;
 let selectedRun;
 let knownRepositories = [...document.querySelectorAll('[data-repo]')].map(button => button.dataset.repo).filter(Boolean);
 let lastHTML;
+let lastLaneBodyHTML = new Map();
+let pendingJump = null;
+let pendingJumpTimer = 0;
 
 function formatDuration(milliseconds) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -146,19 +149,43 @@ function schedulePinnedUpdate() {
   pinFrame = requestAnimationFrame(updatePinnedHeaders);
 }
 
-function jumpToLane(laneName) {
+function clearPendingJump() {
+  pendingJump = null;
+  if (pendingJumpTimer) {
+    clearTimeout(pendingJumpTimer);
+    pendingJumpTimer = 0;
+  }
+}
+
+function laneTargetScrollY(laneName) {
   const headings = [...document.querySelectorAll('#board .lane-heading')];
   const index = headings.findIndex(heading => heading.dataset.lane === laneName);
-  if (index < 0) return;
+  if (index < 0) return null;
   const heading = headings[index];
   const body = document.querySelector(`#board [data-lane-body="${CSS.escape(laneName)}"]`);
-  if (!body) return;
+  if (!body) return null;
   const h = heading.offsetHeight || 44;
   const step = h - 1;
   const bodyDocTop = body.getBoundingClientRect().top + window.scrollY;
-  let targetY = Math.max(0, Math.round(bodyDocTop - (index * step + h)));
+  return {
+    index,
+    targetY: Math.max(0, Math.round(bodyDocTop - (index * step + h))),
+  };
+}
+
+function jumpToLane(laneName) {
+  const info = laneTargetScrollY(laneName);
+  if (!info) return;
+  let {index, targetY} = info;
+  let toTop = false;
   if (index === 0 && Math.abs(window.scrollY - targetY) <= 4 && window.scrollY > 0) {
     targetY = 0;
+    toTop = true;
+  }
+  clearPendingJump();
+  if (!reducedMotionQuery.matches) {
+    pendingJump = {lane: laneName, toTop};
+    pendingJumpTimer = setTimeout(clearPendingJump, 700);
   }
   window.scrollTo({
     top: targetY,
@@ -166,10 +193,164 @@ function jumpToLane(laneName) {
   });
 }
 
+function captureMobileScrollAnchor() {
+  if (!narrowBoardQuery.matches) return null;
+  if (pendingJump) return {type: 'jump', lane: pendingJump.lane, toTop: pendingJump.toTop};
+  if (window.scrollY <= 1) return null;
+  const headings = [...document.querySelectorAll('#board .lane-heading')];
+  if (!headings.length) return null;
+  const viewportHeight = window.innerHeight;
+  const lanes = headings.map((heading, index) => {
+    const laneName = heading.dataset.lane;
+    const body = document.querySelector(`#board [data-lane-body="${CSS.escape(laneName)}"]`);
+    if (!body) return null;
+    const h = heading.offsetHeight || 44;
+    const step = h - 1;
+    const topDock = index * step;
+    const contentTop = topDock + h;
+    const bodyRect = body.getBoundingClientRect();
+    const naturalTop = bodyRect.top - h;
+    return {laneName, index, body, bodyRect, topDock, contentTop, naturalTop};
+  }).filter(Boolean);
+  if (!lanes.length) return null;
+
+  let lastTop = null;
+  for (const lane of lanes) {
+    if (lane.naturalTop <= lane.topDock + 0.5) lastTop = lane;
+  }
+  let anchorLane = lastTop;
+  if (lastTop && lastTop.bodyRect.bottom <= lastTop.contentTop + 1) {
+    const next = lanes[lastTop.index + 1];
+    if (next && next.naturalTop < viewportHeight) anchorLane = next;
+  }
+  if (!anchorLane) anchorLane = lanes[0];
+
+  if (anchorLane.bodyRect.top < anchorLane.contentTop - 24) {
+    const cards = [];
+    for (const card of anchorLane.body.querySelectorAll('.run-card[data-run]')) {
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom > anchorLane.contentTop + 1) {
+        cards.push({run: card.dataset.run, viewportTop: rect.top});
+        if (cards.length >= 5) break;
+      }
+    }
+    if (cards.length) {
+      return {
+        type: 'cards',
+        lane: anchorLane.laneName,
+        cards,
+        viewportTop: anchorLane.bodyRect.top,
+        contentTop: anchorLane.contentTop,
+      };
+    }
+  }
+  return {
+    type: 'lane',
+    lane: anchorLane.laneName,
+    viewportTop: anchorLane.bodyRect.top,
+    contentTop: anchorLane.contentTop,
+  };
+}
+
+function restoreMobileScrollAnchor(anchor) {
+  if (!anchor || !narrowBoardQuery.matches) return;
+  if (anchor.type === 'jump') {
+    const targetY = anchor.toTop ? 0 : laneTargetScrollY(anchor.lane)?.targetY;
+    if (targetY != null) {
+      window.scrollTo({
+        top: targetY,
+        behavior: reducedMotionQuery.matches ? 'auto' : 'smooth',
+      });
+    }
+    return;
+  }
+  const body = document.querySelector(`#board [data-lane-body="${CSS.escape(anchor.lane)}"]`);
+  if (!body) return;
+  if (anchor.type === 'cards') {
+    for (const item of anchor.cards) {
+      const card = body.querySelector(`[data-run="${CSS.escape(item.run)}"]`);
+      if (card) {
+        const afterDocTop = card.getBoundingClientRect().top + window.scrollY;
+        const targetY = Math.max(0, Math.round(afterDocTop - item.viewportTop));
+        if (Math.abs(targetY - window.scrollY) >= 1) {
+          window.scrollTo({top: targetY, behavior: 'instant'});
+        }
+        return;
+      }
+    }
+    const afterDocTop = body.getBoundingClientRect().top + window.scrollY;
+    const laneTopY = Math.max(0, Math.round(afterDocTop - anchor.contentTop));
+    const laneMaxY = Math.max(laneTopY, Math.round(afterDocTop + body.offsetHeight - anchor.contentTop - 48));
+    const targetY = Math.min(laneMaxY, Math.max(0, Math.round(afterDocTop - anchor.viewportTop)));
+    if (Math.abs(targetY - window.scrollY) >= 1) {
+      window.scrollTo({top: targetY, behavior: 'instant'});
+    }
+    return;
+  }
+  const afterDocTop = body.getBoundingClientRect().top + window.scrollY;
+  const targetY = Math.max(0, Math.round(afterDocTop - anchor.viewportTop));
+  if (Math.abs(targetY - window.scrollY) >= 1) {
+    window.scrollTo({top: targetY, behavior: 'instant'});
+  }
+}
+
+function updateBoard(html) {
+  const currentBoard = document.getElementById('board');
+  const parsed = new DOMParser().parseFromString(html, 'text/html');
+  const nextBoard = parsed.getElementById('board');
+  if (!currentBoard || !nextBoard) {
+    lastLaneBodyHTML.clear();
+    const scroll = [...document.querySelectorAll('.cards')].map(lane => lane.scrollTop);
+    htmx.swap('#board', html, {swapStyle: 'outerHTML', settleDelay: 0});
+    document.querySelectorAll('.cards').forEach((lane, index) => { lane.scrollTop = scroll[index] || 0; });
+    return;
+  }
+  const currentLanes = [...currentBoard.querySelectorAll('.lane[data-lane]')];
+  const nextLanes = new Map([...nextBoard.querySelectorAll('.lane[data-lane]')].map(lane => [lane.dataset.lane, lane]));
+  if (currentLanes.length !== nextLanes.size || currentLanes.some(lane => !nextLanes.has(lane.dataset.lane))) {
+    lastLaneBodyHTML.clear();
+    const scroll = [...document.querySelectorAll('.cards')].map(lane => lane.scrollTop);
+    htmx.swap('#board', html, {swapStyle: 'outerHTML', settleDelay: 0});
+    document.querySelectorAll('.cards').forEach((lane, index) => { lane.scrollTop = scroll[index] || 0; });
+    return;
+  }
+  currentBoard.dataset.updated = nextBoard.dataset.updated || '';
+  currentLanes.forEach(lane => {
+    const name = lane.dataset.lane;
+    const nextLane = nextLanes.get(name);
+    const currentCount = lane.querySelector('.lane-heading .count');
+    const nextCount = nextLane.querySelector('.lane-heading .count');
+    if (currentCount && nextCount && currentCount.innerHTML !== nextCount.innerHTML) {
+      htmx.swap(currentCount, nextCount.innerHTML, {swapStyle: 'innerHTML', settleDelay: 0});
+    }
+    const currentBody = lane.querySelector('.lane-body');
+    const nextBody = nextLane.querySelector('.lane-body');
+    if (currentBody && nextBody) {
+      const nextBodyHTML = nextBody.innerHTML;
+      if (lastLaneBodyHTML.get(name) !== nextBodyHTML) {
+        const cards = currentBody.querySelector('.cards');
+        const scrollTop = cards ? cards.scrollTop : 0;
+        htmx.swap(currentBody, nextBodyHTML, {swapStyle: 'innerHTML', settleDelay: 0});
+        const updatedCards = currentBody.querySelector('.cards');
+        if (updatedCards) updatedCards.scrollTop = scrollTop;
+        lastLaneBodyHTML.set(name, nextBodyHTML);
+      }
+    }
+  });
+  const currentCoverage = currentBoard.querySelector('.coverage');
+  const nextCoverage = nextBoard.querySelector('.coverage');
+  if (currentCoverage && !nextCoverage) currentCoverage.remove();
+  else if (!currentCoverage && nextCoverage) currentBoard.append(document.importNode(nextCoverage, true));
+  else if (currentCoverage && nextCoverage && currentCoverage.textContent !== nextCoverage.textContent) {
+    currentCoverage.textContent = nextCoverage.textContent;
+  }
+}
+
 function connect() {
   if (source) source.close();
   setStatus('Connecting', 'connecting');
   lastHTML = null;
+  lastLaneBodyHTML.clear();
   const next = new EventSource('/events?' + new URLSearchParams({repo: repository.value}));
   source = next;
   next.onerror = () => { if (source === next) setStatus('Reconnecting', 'offline'); };
@@ -180,11 +361,11 @@ function connect() {
     knownRepositories = data.repositories;
     updateOptions();
     if (data.html !== lastHTML) {
-      const scroll = [...document.querySelectorAll('.cards')].map(lane => lane.scrollTop);
+      const anchor = captureMobileScrollAnchor();
       const focusedRun = document.activeElement?.dataset.run;
       const focusedLane = document.activeElement?.dataset.laneJump;
-      htmx.swap('#board', data.html, {swapStyle: 'outerHTML', settleDelay: 0});
-      document.querySelectorAll('.cards').forEach((lane, index) => { lane.scrollTop = scroll[index] || 0; });
+      updateBoard(data.html);
+      restoreMobileScrollAnchor(anchor);
       syncLaneTabIndex();
       updatePinnedHeaders();
       if (focusedRun && !modal.open) document.querySelector(`[data-run="${CSS.escape(focusedRun)}"]`)?.focus({preventScroll: true});
@@ -221,6 +402,14 @@ document.body.addEventListener('click', event => {
   tick();
 });
 window.addEventListener('scroll', schedulePinnedUpdate, {passive: true});
+window.addEventListener('scrollend', clearPendingJump, {passive: true});
+window.addEventListener('touchstart', clearPendingJump, {passive: true});
+window.addEventListener('wheel', clearPendingJump, {passive: true});
+window.addEventListener('keydown', event => {
+  if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) {
+    clearPendingJump();
+  }
+});
 window.addEventListener('resize', schedulePinnedUpdate, {passive: true});
 narrowBoardQuery.addEventListener('change', () => { syncLaneTabIndex(); updatePinnedHeaders(); });
 document.getElementById('close-modal').addEventListener('click', () => modal.close());
