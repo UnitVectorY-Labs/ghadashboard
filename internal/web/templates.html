@@ -146,7 +146,7 @@ SOFTWARE.
   <section class="lane queued" data-lane="queued">
     <div class="lane-heading" data-lane="queued">
       <div class="lane-label"><i aria-hidden="true"></i><h2>Queued</h2></div>
-      <div class="count">{{.Snapshot.QueuedJobs}} <span>jobs</span></div>
+      <div class="count">{{.Snapshot.QueuedJobs}} <span>jobs · {{.Snapshot.Queued}} workflows</span></div>
       <svg class="icon icon-small lane-pin-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#tabler-chevron-down"></use></svg>
       <a class="lane-jump" href="#lane-queued-body" data-lane-jump="queued" aria-label="Scroll to Queued"></a>
     </div>
@@ -160,7 +160,7 @@ SOFTWARE.
   <section class="lane running" data-lane="running">
     <div class="lane-heading" data-lane="running">
       <div class="lane-label"><i aria-hidden="true"></i><h2>Running</h2></div>
-      <div class="count">{{.Snapshot.RunningJobs}} <span>jobs</span></div>
+      <div class="count">{{.Snapshot.RunningJobs}} <span>jobs · {{.Snapshot.Running}} workflows</span></div>
       <svg class="icon icon-small lane-pin-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#tabler-chevron-down"></use></svg>
       <a class="lane-jump" href="#lane-running-body" data-lane-jump="running" aria-label="Scroll to Running"></a>
     </div>
