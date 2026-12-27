@@ -47,7 +47,7 @@ func TestDashboardRenderingAndFiltering(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("render %d: %s", w.Code, body)
 	}
-	for _, want := range []string{"&lt;script&gt;alert(1)&lt;/script&gt;", "Failed run", "run-101-1", "test-version", "GitHub Actions Dashboard", "Test Organization", "https://github.com/UnitVectorY-Labs/ghadashboard", `aria-pressed="true"`, "ubuntu-latest", "run-modal", `"includeIndicatorStyles":false`} {
+	for _, want := range []string{"&lt;script&gt;alert(1)&lt;/script&gt;", "Failed run", "run-101-1", "test-version", "GitHub Actions Dashboard", "Test Organization", "https://github.com/UnitVectorY-Labs/ghadashboard", `aria-pressed="true"`, "ubuntu-latest", "run-modal", `"includeIndicatorStyles":false`, "2 <span>jobs · 0 workflows</span>", "1 <span>jobs · 1 workflows</span>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
